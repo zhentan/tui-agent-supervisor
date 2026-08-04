@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import textwrap
+import time
+import unittest
+from pathlib import Path
+
+import tui_agent_supervisor as supervisor
+
+
+class SupervisorTest(unittest.TestCase):
+    def test_sticky_options_do_not_repeat_prompt(self) -> None:
+        self.assertEqual(
+            supervisor.sticky_options("claude", ["--dangerously-skip-permissions", "fix it"]),
+            ["--dangerously-skip-permissions"],
+        )
+        self.assertEqual(
+            supervisor.sticky_options("codex", ["--model", "gpt-test", "do work"]),
+            ["--model", "gpt-test"],
+        )
+
+    def test_binary_change_reloads_exact_session(self) -> None:
+        with tempfile.TemporaryDirectory() as directory_name:
+            directory = Path(directory_name)
+            launcher = directory / "codex"
+            ready = directory / "ready"
+            stop = directory / "stop"
+            resumed = directory / "resumed.json"
+            first = directory / "codex-v1"
+            second = directory / "codex-v2"
+            project = Path(__file__).resolve().parent
+
+            first_source = """\
+                #!/usr/bin/env python3
+                import json, os, subprocess, sys, time
+                from pathlib import Path
+
+                supervisor = os.environ["TEST_SUPERVISOR"]
+                def event(name):
+                    subprocess.run(
+                        [sys.executable, supervisor, "hook", "codex"],
+                        input=json.dumps({
+                            "hook_event_name": name,
+                            "session_id": "session-123",
+                            "cwd": os.getcwd(),
+                        }),
+                        text=True,
+                        check=True,
+                        env=os.environ,
+                        stdout=subprocess.DEVNULL,
+                    )
+
+                event("SessionStart")
+                event("UserPromptSubmit")
+                Path(os.environ["TEST_READY"]).touch()
+                while not Path(os.environ["TEST_STOP"]).exists():
+                    time.sleep(0.05)
+                event("Stop")
+                time.sleep(30)
+            """
+            second_source = """\
+                #!/usr/bin/env python3
+                import json, os, sys
+                from pathlib import Path
+                Path(os.environ["TEST_RESUMED"]).write_text(json.dumps(sys.argv[1:]))
+            """
+            first.write_text(textwrap.dedent(first_source), encoding="utf-8")
+            second.write_text(textwrap.dedent(second_source), encoding="utf-8")
+            first.chmod(0o755)
+            second.chmod(0o755)
+            launcher.symlink_to(first)
+
+            environment = os.environ.copy()
+            environment.update({
+                "TEST_READY": str(ready),
+                "TEST_STOP": str(stop),
+                "TEST_RESUMED": str(resumed),
+                "TEST_SUPERVISOR": str(project / "tui_agent_supervisor.py"),
+                "TUI_AGENT_SUPERVISOR_CODEX_BIN": str(launcher),
+                "XDG_RUNTIME_DIR": str(directory / "runtime"),
+            })
+            process = subprocess.Popen(
+                [sys.executable, str(project / "tui_agent_supervisor.py"), "codex"],
+                cwd=directory,
+                env=environment,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                deadline = time.monotonic() + 5
+                while not ready.exists() and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertTrue(ready.exists(), "fake agent did not reach idle")
+
+                launcher.unlink()
+                launcher.symlink_to(second)
+                time.sleep(0.6)
+                self.assertIsNone(process.poll(), "agent reloaded during an active turn")
+                self.assertFalse(resumed.exists())
+                stop.touch()
+
+                self.assertEqual(process.wait(timeout=10), 0)
+                self.assertEqual(json.loads(resumed.read_text()), ["resume", "session-123"])
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    process.wait(timeout=5)
+                if process.stderr:
+                    process.stderr.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
