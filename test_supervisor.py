@@ -23,6 +23,14 @@ class SupervisorTest(unittest.TestCase):
             supervisor.sticky_options("codex", ["--model", "gpt-test", "do work"]),
             ["--model", "gpt-test"],
         )
+        self.assertEqual(
+            supervisor.sticky_options("codex", ["--image", "once.png", "describe it"]),
+            [],
+        )
+        self.assertEqual(
+            supervisor.sticky_options("grok", ["--worktree", "feature", "build it"]),
+            [],
+        )
 
     def test_binary_change_reloads_exact_session(self) -> None:
         with tempfile.TemporaryDirectory() as directory_name:

@@ -24,15 +24,15 @@ OPENCODE_PLUGIN = Path.home() / ".config/opencode/plugins/tui-agent-supervisor.j
 BEGIN = "# >>> tui-agent-supervisor >>>"
 END = "# <<< tui-agent-supervisor <<<"
 SHELL_BLOCK = f"""{BEGIN}
-codex() {{ command tui-agent-supervisor codex "$@"; }}
-claude() {{ command tui-agent-supervisor claude "$@"; }}
-grok() {{ command tui-agent-supervisor grok "$@"; }}
-opencode() {{ command tui-agent-supervisor opencode "$@"; }}
+codex() {{ "$HOME/.local/bin/tui-agent-supervisor" codex "$@"; }}
+claude() {{ "$HOME/.local/bin/tui-agent-supervisor" claude "$@"; }}
+grok() {{ "$HOME/.local/bin/tui-agent-supervisor" grok "$@"; }}
+opencode() {{ "$HOME/.local/bin/tui-agent-supervisor" opencode "$@"; }}
 {END}"""
 
 
 def hook_command(agent: str) -> str:
-    return f"{shlex.quote(str(SUPERVISOR))} hook {agent}"
+    return f"/usr/bin/python3 {shlex.quote(str(SUPERVISOR))} hook {agent}"
 
 
 def load_json(path: Path) -> dict[str, Any]:
@@ -46,12 +46,13 @@ def load_json(path: Path) -> dict[str, Any]:
 
 def save_json(path: Path, value: dict[str, Any]) -> None:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    mode = path.stat().st_mode if path.exists() else None
-    temporary = path.with_name(f".{path.name}.tmp")
+    destination = path.resolve() if path.is_symlink() else path
+    mode = destination.stat().st_mode if destination.exists() else None
+    temporary = destination.with_name(f".{destination.name}.tmp")
     temporary.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
     if mode is not None:
         os.chmod(temporary, mode)
-    temporary.replace(path)
+    temporary.replace(destination)
 
 
 def hook_entry(agent: str) -> dict[str, Any]:
@@ -80,7 +81,10 @@ def merge_hooks(path: Path, agent: str, events: tuple[str, ...], remove: bool = 
             hooks.pop(event, None)
     if not hooks:
         config.pop("hooks", None)
-    save_json(path, config)
+    if remove and not config and path in {CODEX_HOOKS, GROK_HOOKS}:
+        path.unlink(missing_ok=True)
+    else:
+        save_json(path, config)
 
 
 def install_link(link: Path, target: Path) -> None:
@@ -105,7 +109,10 @@ def update_aliases(remove: bool = False) -> None:
         text = (text[:start] + text[end + len(END):]).strip("\n")
     if not remove:
         text = f"{text}\n\n{SHELL_BLOCK}".strip("\n")
-    ALIASES.write_text(text + "\n" if text else "", encoding="utf-8")
+    if remove and not text:
+        ALIASES.unlink(missing_ok=True)
+    else:
+        ALIASES.write_text(text + "\n" if text else "", encoding="utf-8")
 
 
 def install() -> None:

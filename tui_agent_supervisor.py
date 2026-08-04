@@ -54,10 +54,17 @@ VALUE_OPTIONS = {
 }
 
 DROP_OPTIONS = {
-    "codex": {"--last"},
-    "claude": {"-c", "--continue", "-r", "--resume", "--session-id"},
-    "grok": {"-c", "--continue", "-r", "--resume", "-s", "--session-id", "--fork-session"},
-    "opencode": {"-c", "--continue", "-s", "--session", "--fork"},
+    "codex": {"--last", "-i", "--image"},
+    "claude": {
+        "-c", "--continue", "-r", "--resume", "--session-id", "--file",
+        "--fork-session", "-w", "--worktree",
+    },
+    "grok": {
+        "-c", "--continue", "-r", "--resume", "-s", "--session-id",
+        "--fork-session", "--prompt-file", "--prompt-json", "-w", "--worktree",
+        "--worktree-ref",
+    },
+    "opencode": {"-c", "--continue", "-s", "--session", "--fork", "--prompt"},
 }
 
 
@@ -197,6 +204,7 @@ def supervise(agent: str, args: list[str]) -> int:
     sticky = sticky_options(agent, args)
     token = secrets.token_hex(16)
     RUNTIME_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+    RUNTIME_ROOT.chmod(0o700)
     runtime_dir = Path(tempfile.mkdtemp(prefix=f"{agent}-", dir=RUNTIME_ROOT))
     state_path = runtime_dir / "state.json"
     state_path.write_text("{}", encoding="utf-8")
@@ -221,7 +229,8 @@ def supervise(agent: str, args: list[str]) -> int:
     environment["TUI_AGENT_SUPERVISOR_STATE"] = str(state_path)
     environment["TUI_AGENT_SUPERVISOR_TOKEN"] = token
     environment["TUI_AGENT_SUPERVISOR_AGENT"] = agent
-    environment["TUI_AGENT_SUPERVISOR_COMMAND"] = str(Path(__file__).resolve())
+    environment["TUI_AGENT_SUPERVISOR_COMMAND"] = "/usr/bin/python3"
+    environment["TUI_AGENT_SUPERVISOR_SCRIPT"] = str(Path(__file__).resolve())
 
     command = [binary, *args]
     exit_code = 0
@@ -265,6 +274,8 @@ def supervise(agent: str, args: list[str]) -> int:
             requested_at: float | None = None
 
             while child.poll() is None:
+                # ponytail: stat polling avoids another dependency; use inotify
+                # only if many simultaneous TUIs make this measurable.
                 time.sleep(0.25)
                 current = read_state(state_path)
                 if shutting_down:
