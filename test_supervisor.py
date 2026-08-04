@@ -9,11 +9,43 @@ import textwrap
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import tui_agent_supervisor as supervisor
 
 
 class SupervisorTest(unittest.TestCase):
+    def test_session_start_does_not_claim_idle_during_compaction(self) -> None:
+        session_id, idle, cwd = supervisor.event_state("codex", {
+            "hook_event_name": "SessionStart",
+            "session_id": "session-123",
+            "cwd": "/project",
+            "source": "compact",
+        })
+        self.assertEqual((session_id, idle, cwd), ("session-123", None, "/project"))
+
+    def test_sigterm_before_spawn_does_not_launch_child(self) -> None:
+        with tempfile.TemporaryDirectory() as directory_name:
+            directory = Path(directory_name)
+            binary = directory / "codex"
+            binary.write_text("#!/bin/sh\ntouch \"$TEST_LAUNCHED\"\n", encoding="utf-8")
+            binary.chmod(0o755)
+            calls = 0
+
+            def binary_for(_agent: str) -> str:
+                nonlocal calls
+                calls += 1
+                if calls == 2:
+                    os.kill(os.getpid(), supervisor.signal.SIGTERM)
+                return str(binary)
+
+            launched = directory / "launched"
+            with mock.patch.object(supervisor, "binary_for", binary_for), \
+                 mock.patch.object(supervisor, "RUNTIME_ROOT", directory / "runtime"), \
+                 mock.patch.dict(os.environ, {"TEST_LAUNCHED": str(launched)}):
+                self.assertEqual(supervisor.supervise("codex", []), 143)
+            self.assertFalse(launched.exists())
+
     def test_sticky_options_do_not_repeat_prompt(self) -> None:
         self.assertEqual(
             supervisor.sticky_options("claude", ["--dangerously-skip-permissions", "fix it"]),

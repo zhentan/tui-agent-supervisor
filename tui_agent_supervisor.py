@@ -154,7 +154,8 @@ def event_state(agent: str, payload: dict[str, Any]) -> tuple[str | None, bool |
     session_id = payload.get("session_id") or payload.get("sessionId")
     cwd = payload.get("cwd") or payload.get("workspaceRoot")
     if event == "SessionStart" or event == "session_start":
-        return session_id, True, cwd
+        # SessionStart also fires after compaction, including mid-turn.
+        return session_id, None, cwd
     if event == "UserPromptSubmit" or event == "user_prompt_submit":
         return session_id, False, cwd
     if event == "Stop" or event == "stop":
@@ -236,10 +237,12 @@ def supervise(agent: str, args: list[str]) -> int:
     exit_code = 0
     child: subprocess.Popen[Any] | None = None
     shutting_down = False
+    shutdown_signal: int | None = None
 
     def forward_term(signum: int, _frame: Any) -> None:
-        nonlocal shutting_down
+        nonlocal shutting_down, shutdown_signal
         shutting_down = True
+        shutdown_signal = signum
         if child and child.poll() is None:
             try:
                 os.kill(child.pid, signum)
@@ -269,7 +272,11 @@ def supervise(agent: str, args: list[str]) -> int:
                 })
 
             update_state(state_path, reset)
+            if shutting_down:
+                break
             child = subprocess.Popen(command, cwd=read_state(state_path)["cwd"], env=environment)
+            if shutting_down:
+                forward_term(shutdown_signal or signal.SIGTERM, None)
             update_state(state_path, lambda current: current.update(child_pid=child.pid))
             requested_at: float | None = None
 
@@ -330,6 +337,8 @@ def supervise(agent: str, args: list[str]) -> int:
         except FileNotFoundError:
             pass
 
+    if shutdown_signal is not None:
+        return 128 + shutdown_signal
     return exit_code if exit_code >= 0 else 128 - exit_code
 
 
