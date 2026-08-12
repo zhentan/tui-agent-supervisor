@@ -9,8 +9,24 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import install
+
 
 class InstallTest(unittest.TestCase):
+    def test_atomic_write_preserves_symlink(self) -> None:
+        with tempfile.TemporaryDirectory() as directory_name:
+            directory = Path(directory_name)
+            target = directory / "target"
+            target.write_text("old\n", encoding="utf-8")
+            link = directory / "link"
+            link.symlink_to(target)
+
+            install.atomic_write_text(link, "new\n")
+
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(target.read_text(), "new\n")
+            self.assertFalse((directory / ".target.tmp").exists())
+
     def test_install_is_idempotent_and_uninstall_preserves_user_files(self) -> None:
         project = Path(__file__).resolve().parent
         with tempfile.TemporaryDirectory() as directory_name:

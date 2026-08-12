@@ -60,15 +60,19 @@ def load_json(path: Path) -> dict[str, Any]:
     return value
 
 
-def save_json(path: Path, value: dict[str, Any]) -> None:
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+def atomic_write_text(path: Path, text: str) -> None:
     destination = path.resolve() if path.is_symlink() else path
     mode = destination.stat().st_mode if destination.exists() else None
     temporary = destination.with_name(f".{destination.name}.tmp")
-    temporary.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
+    temporary.write_text(text, encoding="utf-8")
     if mode is not None:
         os.chmod(temporary, mode)
     temporary.replace(destination)
+
+
+def save_json(path: Path, value: dict[str, Any]) -> None:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    atomic_write_text(path, json.dumps(value, indent=2) + "\n")
 
 
 def hook_entry(agent: str) -> dict[str, Any]:
@@ -139,7 +143,7 @@ def update_shell_file(path: Path, remove: bool = False) -> None:
             path.unlink(missing_ok=True)
     else:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        path.write_text(text + "\n" if text else "", encoding="utf-8")
+        atomic_write_text(path, text + "\n" if text else "")
 
 
 def fish_function(agent: str) -> str:

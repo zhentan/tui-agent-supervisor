@@ -15,6 +15,23 @@ import tui_agent_supervisor as supervisor
 
 
 class SupervisorTest(unittest.TestCase):
+    def test_refuses_symlinked_runtime_root(self) -> None:
+        with tempfile.TemporaryDirectory() as directory_name:
+            directory = Path(directory_name)
+            victim = directory / "victim"
+            victim.mkdir(mode=0o755)
+            runtime_root = directory / "runtime"
+            runtime_root.symlink_to(victim)
+            binary = directory / "codex"
+            binary.write_text("#!/bin/sh\n", encoding="utf-8")
+            binary.chmod(0o755)
+
+            with mock.patch.object(supervisor, "binary_for", return_value=str(binary)), \
+                 mock.patch.object(supervisor, "RUNTIME_ROOT", runtime_root):
+                with self.assertRaisesRegex(SystemExit, "refusing unsafe runtime dir"):
+                    supervisor.supervise("codex", [])
+            self.assertEqual(victim.stat().st_mode & 0o777, 0o755)
+
     def test_session_start_does_not_claim_idle_during_compaction(self) -> None:
         session_id, idle, cwd = supervisor.event_state("codex", {
             "hook_event_name": "SessionStart",
@@ -87,7 +104,7 @@ class SupervisorTest(unittest.TestCase):
                         input=json.dumps({
                             "hook_event_name": name,
                             "session_id": "session-123",
-                            "cwd": os.getcwd(),
+                            "cwd": os.environ["TEST_GONE"] if name == "Stop" else os.getcwd(),
                         }),
                         text=True,
                         check=True,
@@ -107,7 +124,10 @@ class SupervisorTest(unittest.TestCase):
                 #!/usr/bin/env python3
                 import json, os, sys
                 from pathlib import Path
-                Path(os.environ["TEST_RESUMED"]).write_text(json.dumps(sys.argv[1:]))
+                Path(os.environ["TEST_RESUMED"]).write_text(json.dumps({
+                    "args": sys.argv[1:],
+                    "cwd": os.getcwd(),
+                }))
             """
             first.write_text(textwrap.dedent(first_source), encoding="utf-8")
             second.write_text(textwrap.dedent(second_source), encoding="utf-8")
@@ -120,6 +140,7 @@ class SupervisorTest(unittest.TestCase):
                 "TEST_READY": str(ready),
                 "TEST_STOP": str(stop),
                 "TEST_RESUMED": str(resumed),
+                "TEST_GONE": str(directory / "removed-worktree"),
                 "TEST_SUPERVISOR": str(project / "tui_agent_supervisor.py"),
                 "TUI_AGENT_SUPERVISOR_CODEX_BIN": str(launcher),
                 "XDG_RUNTIME_DIR": str(directory / "runtime"),
@@ -146,7 +167,9 @@ class SupervisorTest(unittest.TestCase):
                 stop.touch()
 
                 self.assertEqual(process.wait(timeout=10), 0)
-                self.assertEqual(json.loads(resumed.read_text()), ["resume", "session-123"])
+                result = json.loads(resumed.read_text())
+                self.assertEqual(result["args"], ["resume", "session-123"])
+                self.assertEqual(result["cwd"], str(Path.home()))
             finally:
                 if process.poll() is None:
                     process.terminate()

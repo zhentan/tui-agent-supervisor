@@ -9,6 +9,7 @@ import os
 import secrets
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -18,7 +19,7 @@ from typing import Any, Callable
 
 
 AGENTS = {"codex", "claude", "grok", "opencode"}
-RUNTIME_ROOT = Path(os.environ.get("XDG_RUNTIME_DIR", tempfile.gettempdir())) / "tui-agent-supervisor"
+RUNTIME_ROOT = Path(os.environ.get("XDG_RUNTIME_DIR", tempfile.gettempdir())) / f"tui-agent-supervisor-{os.getuid()}"
 
 # Only leading CLI options are retained across a reload. Positional prompts are
 # deliberately omitted so they are not submitted twice.
@@ -204,8 +205,13 @@ def supervise(agent: str, args: list[str]) -> int:
     binary = binary_for(agent)
     sticky = sticky_options(agent, args)
     token = secrets.token_hex(16)
-    RUNTIME_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
-    RUNTIME_ROOT.chmod(0o700)
+    try:
+        RUNTIME_ROOT.mkdir(mode=0o700, parents=True)
+    except FileExistsError:
+        pass
+    runtime_stat = RUNTIME_ROOT.lstat()
+    if not stat.S_ISDIR(runtime_stat.st_mode) or runtime_stat.st_uid != os.getuid():
+        raise SystemExit(f"tui-agent-supervisor: refusing unsafe runtime dir {RUNTIME_ROOT}")
     runtime_dir = Path(tempfile.mkdtemp(prefix=f"{agent}-", dir=RUNTIME_ROOT))
     state_path = runtime_dir / "state.json"
     state_path.write_text("{}", encoding="utf-8")
@@ -274,7 +280,10 @@ def supervise(agent: str, args: list[str]) -> int:
             update_state(state_path, reset)
             if shutting_down:
                 break
-            child = subprocess.Popen(command, cwd=read_state(state_path)["cwd"], env=environment)
+            cwd = read_state(state_path)["cwd"]
+            if not Path(cwd).is_dir():
+                cwd = str(Path.home())
+            child = subprocess.Popen(command, cwd=cwd, env=environment)
             if shutting_down:
                 forward_term(shutdown_signal or signal.SIGTERM, None)
             update_state(state_path, lambda current: current.update(child_pid=child.pid))
