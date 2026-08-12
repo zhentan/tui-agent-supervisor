@@ -230,7 +230,7 @@ def supervise(agent: str, args: list[str]) -> int:
     environment["TUI_AGENT_SUPERVISOR_STATE"] = str(state_path)
     environment["TUI_AGENT_SUPERVISOR_TOKEN"] = token
     environment["TUI_AGENT_SUPERVISOR_AGENT"] = agent
-    environment["TUI_AGENT_SUPERVISOR_COMMAND"] = "/usr/bin/python3"
+    environment["TUI_AGENT_SUPERVISOR_COMMAND"] = sys.executable
     environment["TUI_AGENT_SUPERVISOR_SCRIPT"] = str(Path(__file__).resolve())
 
     command = [binary, *args]
