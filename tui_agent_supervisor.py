@@ -192,8 +192,8 @@ def hook(agent: str) -> int:
                     state["idle"] = idle
 
             update_state(path, apply)
-        except (FileNotFoundError, json.JSONDecodeError, PermissionError):
-            pass
+        except Exception as error:  # Bookkeeping must never fail the host prompt.
+            print(f"tui-agent-supervisor: hook state update skipped: {error}", file=sys.stderr)
 
     event = payload.get("hook_event_name") or payload.get("hookEventName")
     if agent == "codex" and event in {"Stop", "stop"}:
