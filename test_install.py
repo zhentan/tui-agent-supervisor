@@ -13,6 +13,26 @@ import install
 
 
 class InstallTest(unittest.TestCase):
+    def test_installed_hook_requires_a_python_executable(self) -> None:
+        with tempfile.TemporaryDirectory() as directory_name:
+            directory = Path(directory_name)
+            alternate_python = directory / "python3"
+            alternate_python.symlink_to(sys.executable)
+            tail = [str(install.SUPERVISOR), "hook", "codex"]
+
+            self.assertTrue(install.is_installed_supervisor_hook(
+                shlex.join([str(alternate_python), *tail]), "codex"
+            ))
+            self.assertFalse(install.is_installed_supervisor_hook(
+                shlex.join(["/usr/bin/false", *tail]), "codex"
+            ))
+            self.assertFalse(install.is_installed_supervisor_hook(
+                shlex.join([str(directory / "missing/python3"), *tail]), "codex"
+            ))
+            self.assertFalse(install.is_installed_supervisor_hook(
+                shlex.join([str(alternate_python), "-I", *tail]), "codex"
+            ))
+
     def test_atomic_write_preserves_symlink(self) -> None:
         with tempfile.TemporaryDirectory() as directory_name:
             directory = Path(directory_name)
@@ -53,7 +73,10 @@ class InstallTest(unittest.TestCase):
 
             hooks = home / ".codex/hooks.json"
             hooks.parent.mkdir()
-            legacy_hook = f"/usr/bin/python3 {shlex.quote(str(project / 'tui_agent_supervisor.py'))} hook codex"
+            legacy_hook = (
+                f"/opt/legacy/bin/python3 "
+                f"{shlex.quote(str(project / 'tui_agent_supervisor.py'))} hook codex"
+            )
             hooks.write_text(json.dumps({"hooks": {"SessionStart": [
                 {"hooks": [{"command": legacy_hook}]},
                 {"hooks": [{"command": "keep-me"}]},
@@ -79,6 +102,16 @@ class InstallTest(unittest.TestCase):
 
             self.assertEqual(run("install").returncode, 0)
             self.assertEqual(run("install").returncode, 0)
+            alternate_python = home / "bin/python3"
+            alternate_python.parent.mkdir()
+            alternate_python.symlink_to(sys.executable)
+            hook_config = json.loads(hooks.read_text())
+            installed_handler = hook_config["hooks"]["SessionStart"][-1]["hooks"][0]
+            installed_command = shlex.split(installed_handler["command"])
+            installed_handler["command"] = shlex.join(
+                [str(alternate_python), *installed_command[1:]]
+            )
+            hooks.write_text(json.dumps(hook_config), encoding="utf-8")
             checked = run("check")
             self.assertEqual(checked.returncode, 0, checked.stderr)
             self.assertEqual(bashrc.read_text().count("# >>> tui-agent-supervisor >>>"), 1)
