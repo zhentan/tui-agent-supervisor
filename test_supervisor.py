@@ -33,13 +33,13 @@ class SupervisorTest(unittest.TestCase):
             self.assertEqual(victim.stat().st_mode & 0o777, 0o755)
 
     def test_session_start_does_not_claim_idle_during_compaction(self) -> None:
-        session_id, idle, cwd = supervisor.event_state("codex", {
+        session_id, idle = supervisor.event_state("codex", {
             "hook_event_name": "SessionStart",
             "session_id": "session-123",
             "cwd": "/project",
             "source": "compact",
         })
-        self.assertEqual((session_id, idle, cwd), ("session-123", None, "/project"))
+        self.assertEqual((session_id, idle), ("session-123", None))
 
     def test_sigterm_before_spawn_does_not_launch_child(self) -> None:
         with tempfile.TemporaryDirectory() as directory_name:
@@ -81,7 +81,7 @@ class SupervisorTest(unittest.TestCase):
             [],
         )
 
-    def test_binary_change_reloads_exact_session(self) -> None:
+    def test_binary_change_reloads_exact_session_from_launch_directory(self) -> None:
         with tempfile.TemporaryDirectory() as directory_name:
             directory = Path(directory_name)
             launcher = directory / "codex"
@@ -169,7 +169,7 @@ class SupervisorTest(unittest.TestCase):
                 self.assertEqual(process.wait(timeout=10), 0)
                 result = json.loads(resumed.read_text())
                 self.assertEqual(result["args"], ["resume", "session-123"])
-                self.assertEqual(result["cwd"], str(Path.home()))
+                self.assertEqual(result["cwd"], str(directory))
             finally:
                 if process.poll() is None:
                     process.terminate()

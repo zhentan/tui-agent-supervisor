@@ -136,36 +136,35 @@ def resume_command(agent: str, binary: str, session_id: str, sticky: list[str]) 
     return [binary, *sticky, "--session", session_id]
 
 
-def event_state(agent: str, payload: dict[str, Any]) -> tuple[str | None, bool | None, str | None]:
+def event_state(agent: str, payload: dict[str, Any]) -> tuple[str | None, bool | None]:
     if agent == "opencode":
         event = payload.get("type")
         properties = payload.get("properties") or {}
         session_id = properties.get("sessionID")
         if event == "session.idle":
-            return session_id, True, None
+            return session_id, True
         if event == "session.status":
             status = properties.get("status") or {}
-            return session_id, status.get("type") == "idle", None
+            return session_id, status.get("type") == "idle"
         if event == "session.created":
             info = properties.get("info") or properties
-            return info.get("id") or info.get("sessionID"), False, None
-        return None, None, None
+            return info.get("id") or info.get("sessionID"), False
+        return None, None
 
     event = payload.get("hook_event_name") or payload.get("hookEventName")
     session_id = payload.get("session_id") or payload.get("sessionId")
-    cwd = payload.get("cwd") or payload.get("workspaceRoot")
     if event == "SessionStart" or event == "session_start":
         # SessionStart also fires after compaction, including mid-turn.
-        return session_id, None, cwd
+        return session_id, None
     if event == "UserPromptSubmit" or event == "user_prompt_submit":
-        return session_id, False, cwd
+        return session_id, False
     if event == "Stop" or event == "stop":
         if agent == "grok" and payload.get("reason") not in {None, "end_turn"}:
-            return session_id, None, cwd
-        return session_id, True, cwd
+            return session_id, None
+        return session_id, True
     if event == "StopFailure" or event == "stop_failure":
-        return session_id, True, cwd
-    return None, None, cwd
+        return session_id, True
+    return None, None
 
 
 def hook(agent: str) -> int:
@@ -179,15 +178,13 @@ def hook(agent: str) -> int:
     if state_name and token:
         path = Path(state_name)
         try:
-            session_id, idle, cwd = event_state(agent, payload)
+            session_id, idle = event_state(agent, payload)
 
             def apply(state: dict[str, Any]) -> None:
                 if state.get("token") != token or state.get("agent") != agent:
                     return
                 if session_id:
                     state["session_id"] = session_id
-                if cwd:
-                    state["cwd"] = cwd
                 if idle is not None:
                     state["idle"] = idle
 

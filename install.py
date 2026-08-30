@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import sys
 from pathlib import Path
@@ -49,6 +50,23 @@ def is_supervisor_hook(command: object, agent: str) -> bool:
         return shlex.split(command)[-3:] == [str(SUPERVISOR), "hook", agent]
     except ValueError:
         return False
+
+
+def is_installed_supervisor_hook(command: object, agent: str) -> bool:
+    if not isinstance(command, str):
+        return False
+    try:
+        arguments = shlex.split(command)
+    except ValueError:
+        return False
+    if len(arguments) != 4 or arguments[1:] != [str(SUPERVISOR), "hook", agent]:
+        return False
+    executable = Path(arguments[0])
+    return (
+        re.fullmatch(r"(?:python|pypy)(?:\d+(?:\.\d+)*)?", executable.name) is not None
+        and executable.is_file()
+        and os.access(executable, os.X_OK)
+    )
 
 
 def load_json(path: Path) -> dict[str, Any]:
@@ -222,10 +240,12 @@ def check() -> int:
         (GROK_HOOKS, "grok", ("SessionStart", "UserPromptSubmit", "Stop", "StopFailure")),
     ):
         hooks = load_json(path).get("hooks", {})
-        command = hook_command(agent)
         for event in events:
             if not any(
-                any(handler.get("command") == command for handler in entry.get("hooks", []))
+                any(
+                    is_installed_supervisor_hook(handler.get("command"), agent)
+                    for handler in entry.get("hooks", [])
+                )
                 for entry in hooks.get(event, [])
             ):
                 problems.append(f"missing {agent} {event} hook: {path}")
